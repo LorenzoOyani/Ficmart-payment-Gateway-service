@@ -3,18 +3,22 @@ package com.org.domain.enums;
 public enum PaymentStatus {
 
     PENDING,
-    CAPTURING,
-    CAPTURED,
-    AUTHORIZING,
-    AUTHORIZED,
-    VOIDING,
-    VOIDED,
-    REFUNDING,
-    REFUNDED,
+
+    PROCESSING,
+
+    REQUIRES_ACTION,
+
+    SUCCEEDED,
+
     FAILED,
+
+    CANCELLED,
+
     EXPIRED,
-    CANCELED,
+
     PARTIALLY_REFUNDED,
+
+    REFUNDED
 
 }
 

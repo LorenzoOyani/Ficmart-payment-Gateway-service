@@ -1,6 +1,6 @@
 package com.org.infrastructure.service;
 
-import com.org.domain.model.WebhookEventStatus;
+import com.org.domain.enums.WebhookEventStatus;
 import com.org.persistence.entities.Payment;
 import com.org.persistence.entities.StripeWebhookEntity;
 import com.org.persistence.repository.PaymentRepository;

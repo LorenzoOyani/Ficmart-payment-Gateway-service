@@ -32,7 +32,7 @@ public class GatewayAuthorizationService {
     private static final String REFUND_OPERATION = "PAYMENT_REFUND";
     private static final String CANCEL_OPERATION = "PAYMENT_CANCEL";
 
-    @Qualifier("stripePaymentProvider")
+
     private final PaymentProvider paymentProvider;
 
     private final TransactionTemplate transactionTemplate;
@@ -41,7 +41,7 @@ public class GatewayAuthorizationService {
     private final PaymentRepository paymentRepository;
 
 
-    @SuppressWarnings("Unchecked")
+    @SuppressWarnings("unchecked")
     public AuthorizeResponse authorizePayment(
             AuthorizeRequest request,
             String idempotencyKey
@@ -84,10 +84,10 @@ public class GatewayAuthorizationService {
 
             return paymentRepository.save(paymentMapper.toPaymentEntity(pendingPayment));
         });
+         PaymentAuthorizeResult finalAuthorizeResponse = null;
 
-        PaymentAuthorizeResponse authorizeResponse = null;
         try {
-           authorizeResponse =    Retry.retries(
+           finalAuthorizeResponse =  Retry.retries(
                     3,
                     Duration.ofMillis(150),
                     () -> paymentProvider.authorize(
@@ -110,8 +110,9 @@ public class GatewayAuthorizationService {
 
         }
 
-        PaymentAuthorizeResponse finalAuthorizeResponse = authorizeResponse;
+        PaymentAuthorizeResponse finalAuthorizeResponse1 = finalAuthorizeResponse;
         return transactionTemplate.execute(status -> {
+            assert payment != null;
             com.org.persistence.entities.Payment lockedPayment =
                     paymentRepository.findByIdForUpdate(payment.getId())
                             .orElseThrow(() -> new IllegalStateException(
@@ -119,10 +120,7 @@ public class GatewayAuthorizationService {
                             ));
 
             lockedPayment.markAuthorized(
-                    finalAuthorizeResponse.authorizationReference(),
-                    finalAuthorizeResponse.providerTxnId(),
-                    finalAuthorizeResponse.createdAt(),
-                    finalAuthorizeResponse.expiresAt()
+                    finalAuthorizeResponse1.
 
             );
 
@@ -177,7 +175,7 @@ public class GatewayAuthorizationService {
         );
 
         try {
-            Retry.retries(
+              Retry.retries(
                     3,
                     Duration.ofMillis(150),
                     () -> paymentProvider.refund(

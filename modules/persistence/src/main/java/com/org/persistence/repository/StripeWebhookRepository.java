@@ -1,6 +1,6 @@
 package com.org.persistence.repository;
 
-import com.org.domain.model.WebhookEventStatus;
+import com.org.domain.enums.WebhookEventStatus;
 import com.org.persistence.entities.StripeWebhookEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;

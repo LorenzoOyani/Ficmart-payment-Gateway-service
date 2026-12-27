@@ -1,6 +1,6 @@
 package com.org.persistence.entities;
 
-import com.org.domain.model.OutboxEventStatus;
+import com.org.domain.enums.OutboxEventStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
 

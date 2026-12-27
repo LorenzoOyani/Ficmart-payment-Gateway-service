@@ -13,7 +13,8 @@ import java.time.Instant;
         uniqueConstraints = @UniqueConstraint(name = "uq_idem", columnNames = {"idempotency_key", "endpoint"}),
         indexes = {
             @Index(name = "idx_idempotency_key", columnList = "idempotency_key", unique = true),
-                @Index(name = "idx_expired_at", columnList = "expired_at")
+                @Index(name = "merchant_id", columnList = "merchantId", unique = true),
+                @Index(name = "operations", columnList = "operation", unique = true),
         }
 )
 @Entity

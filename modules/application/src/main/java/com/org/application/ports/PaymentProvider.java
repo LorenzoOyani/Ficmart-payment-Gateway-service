@@ -5,8 +5,7 @@ import com.org.application.dto.CancelCommand;
 import com.org.application.dto.CancelRequest;
 import com.org.application.dto.CancelResponse;
 import com.org.application.dto.providerDTO.*;
-import com.org.domain.dto.PaymentAuthorizeResponse;
-import com.org.domain.dto.VoidResult;
+import com.org.domain.dto.*;
 
 public interface PaymentProvider {
 
@@ -19,6 +18,10 @@ public interface PaymentProvider {
     ProviderRefundResult refund(ProviderRefundCommand cmd);
 
     CancelResponse cancel(CancelCommand command);
+
+    PaymentInitiationResult initiatePayment(PaymentInitiationRequest request);
+
+    PaymentVerificationResult verifyPayment(String providerReference);
 
 }
 

@@ -21,6 +21,7 @@ public final class Retry {
             } catch (Exception e) {
                 boolean isTransient = transients(e);
 
+                /// an error if the number of attempts is higher than the max attempts
                 if (!isTransient || attempt >= maxAttempts) {
                     throw e;
                 }

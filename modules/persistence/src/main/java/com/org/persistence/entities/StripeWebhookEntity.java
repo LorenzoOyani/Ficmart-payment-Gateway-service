@@ -1,6 +1,6 @@
 package com.org.persistence.entities;
 
-import com.org.domain.model.WebhookEventStatus;
+import com.org.domain.enums.WebhookEventStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -37,7 +37,7 @@ public class StripeWebhookEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private com.org.domain.model.WebhookEventStatus status = com.org.domain.model.WebhookEventStatus.RECEIVED;
+    private WebhookEventStatus status = WebhookEventStatus.RECEIVED;
 
     private String failureReason;
     private int retryCount;

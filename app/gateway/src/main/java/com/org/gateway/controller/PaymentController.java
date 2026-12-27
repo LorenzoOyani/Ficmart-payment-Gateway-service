@@ -14,14 +14,14 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/paymentAuthorization/v1")
 public class PaymentController {
 
-    public final GatewayAuthorizationService  authorizationService;
-
-
-    @PostMapping("/authorize-payment")
-    public ResponseEntity<?> authorizePayment(@RequestHeader("idempotency-key") String idempotencyKey, @Valid @RequestBody AuthorizeRequest authorizeRequest){
-
-        AuthorizeResponse response = authorizationService.authorizePayment(authorizeRequest , idempotencyKey);
-        return ResponseEntity.ok(response);
+//    public final GatewayAuthorizationService authorizationService;
+//
+//
+//    @PostMapping("/authorize-payment")
+//    public ResponseEntity<?> authorizePayment(@RequestHeader("idempotency-key") String idempotencyKey, @Valid @RequestBody AuthorizeRequest authorizeRequest){
+//
+//        AuthorizeResponse response = authorizationService.authorizePayment(authorizeRequest , idempotencyKey);
+//        return ResponseEntity.ok(response);
 
     }
 }

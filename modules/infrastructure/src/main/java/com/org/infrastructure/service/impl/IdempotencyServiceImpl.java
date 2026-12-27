@@ -2,8 +2,6 @@ package com.org.infrastructure.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.org.application.dto.AuthorizeResponse;
-import com.org.application.dto.CancelResponse;
 import com.org.domain.dto.IdempotencyCommand;
 import com.org.domain.enums.IdempotencyStatus;
 import com.org.domain.exception.IdempotencyIdentityConflictException;
@@ -35,6 +33,11 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     private static final Duration LOCK_WAIT = Duration.ofSeconds(3);
     private static final Duration LOCK_LEASE = Duration.ofSeconds(10);
     private static final Duration STALE_IN_PROGRESS_AFTER = Duration.ofMinutes(5);
+
+    private static final int STATUS_COMPLETED = 200;
+    private static final int STATUS_STALE = 409;
+    private static final int STATUS_FAILED = 500;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(IdempotencyServiceImpl.class);
 
     private final IdempotencyRepository idempotencyRepository;
@@ -43,12 +46,20 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     private final TransactionTemplate transactionTemplate;
     private final RedissonClient redissonClient;
 
+    /**
+     * Decides what the caller should do with this request:
+     * <ul>
+     *   <li>{@code acquired()}   - first time seen, proceed with the operation</li>
+     *   <li>{@code replay(body)} - already finished (or declared stale), replay the stored raw JSON body</li>
+     *   <li>{@code inProgress()} - another attempt is running, caller should answer 409</li>
+     * </ul>
+     * A reused key with a different payload throws {@link IdempotencyIdentityConflictException}.
+     */
     @Override
     public IdempotencyState begin(IdempotencyCommand command)
             throws IdempotencyIdentityConflictException {
 
-        String lockKey = buildLockKey(command);
-        RLock lock = redissonClient.getLock(lockKey);
+        RLock lock = redissonClient.getLock(buildLockKey(command));
         boolean locked = false;
 
         try {
@@ -62,64 +73,18 @@ public class IdempotencyServiceImpl implements IdempotencyService {
                 return IdempotencyState.inProgress();
             }
 
-            return transactionTemplate.execute(status -> {
-                Optional<IdempotencyEntity> existingRec =
-                        idempotencyRepository.findByIdempotencyKeyAndOperation(
-                                command.merchantId(),
-                                command.key(),
-                                command.Operation()
-                        );
-
-                if (existingRec.isPresent()) {
-                    IdempotencyEntity entity = existingRec.get();
-                    IdempotencyRecord record = idempotencyMapper.IdempotencyRecordMapper(entity);
-
-                    validateRequestHash(record, command);
-
-                    if (record.status() == IdempotencyStatus.COMPLETED ||
-                            record.status() == IdempotencyStatus.FAILED) {
-
-                        AuthorizeResponse response = deserialize(record.responseBody());
-                        return IdempotencyState.replay(response);
-                    }
-
-                    if (isStale(record)) {
-                        record.markedFailed(
-                                409,
-                                "{\"error\":\"Stale idempotency record detected\"}"
-                        );
-
-                        idempotencyRepository.save(
-                                idempotencyMapper.IdempotencyEntityMapper(record)
-                        );
-
-                        return IdempotencyState.inProgress();
-                    }
-
-                    return IdempotencyState.inProgress();
-                }
-
-                IdempotencyRecord record = IdempotencyRecord.inProgress(
-                        command.merchantId(),
-                        command.key(),
-                        command.requestHash(),
-                        command.Operation()
-                );
-
-                IdempotencyEntity entity = idempotencyMapper.IdempotencyEntityMapper(record);
-
-                try {
-                    idempotencyRepository.save(entity);
-                } catch (DataIntegrityViolationException ex) {
-                    return IdempotencyState.inProgress();
-                }
-
-                return IdempotencyState.acquired();
-            });
+            // The unique-constraint violation surfaces at flush/commit, which is AFTER the
+            // lambda returns, so it must be caught around execute(), not inside the lambda.
+            try {
+                return transactionTemplate.execute(status -> beginInTransaction(command));
+            } catch (DataIntegrityViolationException ex) {
+                LOGGER.debug("idempotency insert raced with another request, treating as in progress");
+                return IdempotencyState.inProgress();
+            }
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("problem acquiring lock key", e);
+            throw new IllegalStateException("interrupted while acquiring idempotency lock", e);
         } finally {
             if (locked && lock.isHeldByCurrentThread()) {
                 lock.unlock();
@@ -127,52 +92,87 @@ public class IdempotencyServiceImpl implements IdempotencyService {
         }
     }
 
-    @Override
-    public <T> void complete(IdempotencyCommand command, T response) {
-        transactionTemplate.executeWithoutResult(result -> {
-            IdempotencyEntity entity = idempotencyRepository.findByIdempotencyKeyAndOperation(
+    private IdempotencyState beginInTransaction(IdempotencyCommand command) {
+        Optional<IdempotencyEntity> existing =
+                idempotencyRepository.findByIdempotencyKeyAndOperation(
+                        command.merchantId(),
+                        command.key(),
+                        command.Operation()
+                );
+
+        if (existing.isEmpty()) {
+            IdempotencyRecord record = IdempotencyRecord.inProgress(
                     command.merchantId(),
                     command.key(),
+                    command.requestHash(),
                     command.Operation()
-            ).orElseThrow(() -> new DataIntegrityViolationException("IDEMPOTENCY RECORD NOT FOUND"));
-
-            IdempotencyRecord record = idempotencyMapper.IdempotencyRecordMapper(entity);
-
-            validateRequestHash(record, command);
-
-            record.markCompleted(200, serialize((CancelResponse)response));
-
-            idempotencyRepository.save(
-                    idempotencyMapper.IdempotencyEntityMapper(record)
             );
-        });
+            idempotencyRepository.saveAndFlush(idempotencyMapper.IdempotencyEntityMapper(record));
+            return IdempotencyState.acquired();
+        }
+
+        IdempotencyRecord record = idempotencyMapper.IdempotencyRecordMapper(existing.get());
+        assertSamePayload(record, command);
+
+        if (record.status() == IdempotencyStatus.COMPLETED
+                || record.status() == IdempotencyStatus.FAILED) {
+            return IdempotencyState.replay(record.responseBody());
+        }
+
+        if (isStale(record)) {
+            // The previous attempt most likely died mid-flight. For payments, we do NOT
+            // silently retry (the bank may already have acted): we record a failure and
+            // replay it so the client must use a new key or reconcile first.
+            String body = "{\"error\":\"Stale idempotency record detected\"}";
+            record.markedFailed(STATUS_STALE, body);
+            idempotencyRepository.save(idempotencyMapper.IdempotencyEntityMapper(record));
+            return IdempotencyState.replay(body);
+        }
+
+        return IdempotencyState.inProgress();
+    }
+
+    @Override
+    public <T> void complete(IdempotencyCommand command, T response) {
+        finish(command, STATUS_COMPLETED, response);
     }
 
     @Override
     public <T> void fail(IdempotencyCommand command, T response) {
-                transactionTemplate.executeWithoutResult(result -> {
+        finish(command, STATUS_FAILED, response);
+    }
+
+    private <T> void finish(IdempotencyCommand command, int statusCode, T response) {
+        String body = serialize(response);
+
+        transactionTemplate.executeWithoutResult(tx -> {
             IdempotencyEntity entity = idempotencyRepository.findByIdempotencyKeyAndOperation(
                     command.merchantId(),
                     command.key(),
                     command.Operation()
-            ).orElseThrow(() -> new DataIntegrityViolationException("IDEMPOTENCY RECORD NOT FOUND"));
+            ).orElseThrow(() -> new IllegalStateException("idempotency record not found"));
 
             IdempotencyRecord record = idempotencyMapper.IdempotencyRecordMapper(entity);
 
-            validateRequestHash(record, command);
+            if (!Objects.equals(record.requestHash(), command.requestHash())) {
+                throw new IllegalStateException("request hash changed between begin and finish");
+            }
 
-            record.markedFailed(500, serialize((AuthorizeResponse) response));
+            if (statusCode == STATUS_COMPLETED) {
+                record.markCompleted(statusCode, body);
+            } else {
+                record.markedFailed(statusCode, body);
+            }
 
-            idempotencyRepository.save(
-                    idempotencyMapper.IdempotencyEntityMapper(record)
-            );
+            idempotencyRepository.save(idempotencyMapper.IdempotencyEntityMapper(record));
         });
-
     }
 
-    private void validateRequestHash(IdempotencyRecord record, IdempotencyCommand command) {
+    private void assertSamePayload(IdempotencyRecord record,IdempotencyCommand command)
+            throws IdempotencyIdentityConflictException {
         if (!Objects.equals(record.requestHash(), command.requestHash())) {
-            throw new IllegalArgumentException("request hash does not match");
+            throw new IdempotencyIdentityConflictException(
+                    "idempotency key reused with a different payload");
         }
     }
 
@@ -190,30 +190,12 @@ public class IdempotencyServiceImpl implements IdempotencyService {
                 && record.lockedAt().isBefore(Instant.now().minus(STALE_IN_PROGRESS_AFTER));
     }
 
-    private String serialize(AuthorizeResponse response) {
+    private String serialize(Object response) {
         try {
             return objectMapper.writeValueAsString(response);
         } catch (JsonProcessingException e) {
             LOGGER.error("failed to serialize response", e);
             throw new IllegalStateException("failed to serialize response", e);
-        }
-    }
-
-    private String serialize(CancelResponse response) {
-        try {
-            return objectMapper.writeValueAsString(response);
-        } catch (JsonProcessingException e) {
-            LOGGER.error("failed to serialize response", e);
-            throw new IllegalStateException("failed to serialize response", e);
-        }
-    }
-
-    private AuthorizeResponse deserialize(String responseBodyJson) {
-        try {
-            return objectMapper.readValue(responseBodyJson, AuthorizeResponse.class);
-        } catch (Exception e) {
-            LOGGER.error("failed to deserialize response", e);
-            throw new IllegalStateException("failed to deserialize response", e);
         }
     }
 }

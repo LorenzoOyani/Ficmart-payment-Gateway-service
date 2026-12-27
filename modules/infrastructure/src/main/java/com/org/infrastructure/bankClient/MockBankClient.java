@@ -4,8 +4,7 @@ import com.org.application.dto.CancelCommand;
 import com.org.application.dto.CancelResponse;
 import com.org.application.dto.providerDTO.*;
 import com.org.application.ports.PaymentProvider;
-import com.org.domain.dto.PaymentAuthorizeResponse;
-import com.org.domain.dto.VoidResult;
+import com.org.domain.dto.*;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -13,6 +12,7 @@ public class MockBankClient implements PaymentProvider {
 
     
 ///  local bank
+
 
 
     @Override
@@ -37,6 +37,16 @@ public class MockBankClient implements PaymentProvider {
 
     @Override
     public CancelResponse cancel(CancelCommand command) {
+        return null;
+    }
+
+    @Override
+    public PaymentInitiationResult initiatePayment(PaymentInitiationRequest request) {
+        return null;
+    }
+
+    @Override
+    public PaymentVerificationResult verifyPayment(String providerReference) {
         return null;
     }
 }
